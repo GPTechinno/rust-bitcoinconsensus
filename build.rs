@@ -91,5 +91,6 @@ fn main() {
         .file("depend/bitcoin/src/script/interpreter.cpp")
         .file("depend/bitcoin/src/script/script.cpp")
         .file("depend/bitcoin/src/script/script_error.cpp")
+        .file("depend/verify_transaction.cpp")
         .compile("libbitcoinconsensus.a");
 }

@@ -174,6 +174,58 @@ pub fn verify_with_flags(
     }
 }
 
+/// Why the scripts of a transaction do not pass ([`verify_transaction`]).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TxError {
+    /// The script of this input fails.
+    Input(usize),
+    /// The transaction or the outputs it spends are not usable.
+    Unusable(Error),
+}
+
+impl fmt::Display for TxError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            TxError::Input(index) => write!(f, "the script of input {} fails", index),
+            TxError::Unusable(error) => write!(f, "{}", error),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for TxError {}
+
+/// Verifies the script of every input of `spending_transaction`, which spends `spent_outputs`
+/// (one per input, in their order), under `flags`.
+///
+/// The transaction is deserialized once, and the data its signature hashes share (BIP 143,
+/// BIP 341) computed once, where calling [`verify_with_flags`] for each input does both each
+/// time: for a transaction of many inputs, much the faster.
+pub fn verify_transaction(
+    spending_transaction: &[u8],
+    spent_outputs: &[Utxo],
+    flags: u32,
+) -> Result<(), TxError> {
+    let mut error = Error::ERR_SCRIPT;
+    let mut failed: c_uint = 0;
+    let ret = unsafe {
+        ffi::bitcoinconsensus_verify_transaction(
+            spending_transaction.as_ptr(),
+            spending_transaction.len() as c_uint,
+            spent_outputs.as_ptr() as *const c_uchar,
+            spent_outputs.len() as c_uint,
+            flags as c_uint,
+            &mut failed,
+            &mut error,
+        )
+    };
+    match (ret, error) {
+        (1, _) => Ok(()),
+        (_, Error::ERR_SCRIPT) => Err(TxError::Input(failed as usize)),
+        (_, error) => Err(TxError::Unusable(error)),
+    }
+}
+
 /// Mimics the Bitcoin Core UTXO typedef (bitcoinconsenus.h)
 // This is the TxOut data for utxos being spent, i.e., previous outputs.
 #[repr(C)]
@@ -223,6 +275,22 @@ pub mod ffi {
             num_spent_outputs: c_uint,
             n_in: c_uint,
             flags: c_uint,
+            err: *mut Error,
+        ) -> c_int;
+
+        /// Verifies the script of every input of the transaction against the outputs it
+        /// spends (all of them, in order), considering the constraints specified by flags. On a
+        /// failing script returns 0 with `err` `ERR_SCRIPT` (Core's `ERR_OK`) and `failed_input`
+        /// the input.
+        ///
+        /// This function verifies Taproot inputs.
+        pub fn bitcoinconsensus_verify_transaction(
+            tx_to: *const c_uchar,
+            tx_tolen: c_uint,
+            spent_outputs: *const c_uchar,
+            num_spent_outputs: c_uint,
+            flags: c_uint,
+            failed_input: *mut c_uint,
             err: *mut Error,
         ) -> c_int;
     }
@@ -350,6 +418,38 @@ mod tests {
             None,
             input,
         )
+    }
+
+    #[test]
+    fn verify_transaction_test() {
+        // the native segwit spend of `bitcoinconsensus_test`, with Taproot's rules
+        let spent = "0020701a8d401c84fb13e6baf169d59684e17abd9fa216c8cc5b9fc63d622ff8c58d"
+            .from_hex()
+            .unwrap();
+        let spending = "010000000001011f97548fbbe7a0db7588a66e18d803d0089315aa7d4cc28360b6ec50ef36718a0100000000ffffffff02df1776000000000017a9146c002a686959067f4866b8fb493ad7970290ab728757d29f0000000000220020701a8d401c84fb13e6baf169d59684e17abd9fa216c8cc5b9fc63d622ff8c58d04004730440220565d170eed95ff95027a69b313758450ba84a01224e1f7f130dda46e94d13f8602207bdd20e307f062594022f12ed5017bbf4a055a06aea91c10110a0e3bb23117fc014730440220647d2dc5b15f60bc37dc42618a370b2a1490293f9e5c8464f53ec4fe1dfe067302203598773895b4b16d37485cbe21b337f4e4b650739880098c592553add7dd4355016952210375e00eb72e29da82b89367947f29ef34afb75e8654f6ea368e0acdfd92976b7c2103a1b26313f430c4b15bb1fdce663207659d8cac749a0e53d70eff01874496feff2103c96d495bfdd5ba4145e3e046fee45e84a8a48ad05bd8dbb395c011a32cf9f88053ae00000000"
+            .from_hex()
+            .unwrap();
+        let utxo = |value| Utxo {
+            script_pubkey: spent.as_ptr(),
+            script_pubkey_len: spent.len() as c_uint,
+            value,
+        };
+        let all = VERIFY_ALL_PRE_TAPROOT | VERIFY_TAPROOT;
+        verify_transaction(&spending, &[utxo(18393430)], all).unwrap();
+        // the wrong amount: the signature fails
+        assert_eq!(
+            verify_transaction(&spending, &[utxo(18393431)], all),
+            Err(TxError::Input(0))
+        );
+        // one spent output short
+        assert_eq!(
+            verify_transaction(&spending, &[], all),
+            Err(TxError::Unusable(Error::ERR_SPENT_OUTPUTS_MISMATCH))
+        );
+        assert_eq!(
+            verify_transaction(&spending[1..], &[utxo(18393430)], all),
+            Err(TxError::Unusable(Error::ERR_TX_DESERIALIZE))
+        );
     }
 
     #[test]

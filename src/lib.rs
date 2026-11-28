@@ -13,6 +13,8 @@
 //!
 //! [`bitcoin/doc/shared-libraries.md`]: <https://github.com/bitcoin/bitcoin/blob/master/doc/shared-libraries.md>
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
 mod types;
 
 use core::fmt;

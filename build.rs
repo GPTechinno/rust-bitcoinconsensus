@@ -18,6 +18,10 @@ fn main() {
         false
     };
     let target = env::var("TARGET").expect("TARGET was not set");
+    // The precomputed tables of signature verification: 2^(w-2) points of 64 bytes, twice (1 MiB
+    // at the default 15, 8 KiB at 8), which a microcontroller's flash may not hold.
+    println!("cargo:rerun-if-env-changed=BITCOINCONSENSUS_ECMULT_WINDOW_SIZE");
+    let window = env::var("BITCOINCONSENSUS_ECMULT_WINDOW_SIZE").unwrap_or_else(|_| "15".into());
     let is_big_endian = env::var("CARGO_CFG_TARGET_ENDIAN").expect("No endian is set") == "big";
     let mut base_config = cc::Build::new();
     base_config
@@ -47,7 +51,7 @@ fn main() {
             .include("depend/bitcoin/src/secp256k1/include")
             .include("depend/bitcoin/src/secp256k1/src")
             .flag_if_supported("-Wno-unused-function") // some ecmult stuff is defined but not used upstream
-            .define("ECMULT_WINDOW_SIZE", "15")
+            .define("ECMULT_WINDOW_SIZE", window.as_str())
             .define("ECMULT_GEN_PREC_BITS", "4")
             .define("ENABLE_MODULE_SCHNORRSIG", "1")
             .define("ENABLE_MODULE_EXTRAKEYS", "1")

@@ -28,6 +28,15 @@ fn main() {
     if target.contains("windows") {
         base_config.define("WIN32", "1");
     }
+    // newlib (arm-none-eabi) makes int32_t a long, which Bitcoin Core's serialization overloads
+    // do not take for an int: make it an int, as everywhere else.
+    if target.ends_with("-none-eabi") || target.ends_with("-none-eabihf") {
+        base_config
+            .flag("-U__INT32_TYPE__")
+            .define("__INT32_TYPE__", "int")
+            .flag("-U__UINT32_TYPE__")
+            .define("__UINT32_TYPE__", "unsigned int");
+    }
 
     let mut secp_config = base_config.clone();
     let mut consensus_config = base_config;

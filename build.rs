@@ -74,6 +74,18 @@ fn main() {
                 .define("HAVE___INT128", "1");
         } else {
             secp_config.define("USE_FIELD_10X26", "1").define("USE_SCALAR_8X32", "1");
+            // libsecp256k1's ARMv7 assembly for the field's multiplication and squaring, on
+            // request: it needs ARMv7's long multiply-accumulates (Thumb-2 or ARM state)
+            println!("cargo:rerun-if-env-changed=BITCOINCONSENSUS_ARM_ASM");
+            let arm_asm = env::var("BITCOINCONSENSUS_ARM_ASM").is_ok_and(|v| v == "1");
+            let armv7 = env::var("TARGET")
+                .is_ok_and(|t| t.starts_with("thumbv7") || t.starts_with("armv7"));
+            if arm_asm {
+                assert!(armv7, "BITCOINCONSENSUS_ARM_ASM needs an ARMv7 target");
+                secp_config
+                    .define("USE_EXTERNAL_ASM", "1")
+                    .file("depend/bitcoin/src/secp256k1/src/asm/field_10x26_arm.s");
+            }
         }
 
         secp_config.compile("libsecp256k1.a");
